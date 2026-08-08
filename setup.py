@@ -5,7 +5,7 @@ with open("README.md", "r") as f:
 
 setup(
     name="fidelity-api",
-    version="0.0.17",
+    version="0.0.18",
     author="Kenneth Tang",
     description="An unofficial API for Fidelity",
     long_description=long_description,
@@ -13,7 +13,7 @@ setup(
     license="GPL",
     url="https://github.com/kennyboy106/fidelity-api",
     keywords=["FIDELITY", "API"],
-    install_requires=["playwright", "playwright-sm", "pyotp"],
+    install_requires=["playwright", "invisible-playwright", "pyotp"],
     packages=["fidelity"],
 )
  

@@ -1,4 +1,5 @@
 import os
+from random import randint
 import traceback
 import json
 
@@ -7,8 +8,8 @@ import typing
 from typing import Literal
 import re
 
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
-from playwright_stealth import StealthConfig, stealth_sync
+from playwright.sync_api import Browser, TimeoutError as PlaywrightTimeoutError
+from invisible_playwright import InvisiblePlaywright
 import csv
 from enum import Enum
 
@@ -53,7 +54,7 @@ class FidelityAutomation:
 
     """
 
-    def __init__(self, headless: bool = True, debug: bool = False, title: str = None, source_account: str = None, save_state: bool = True, profile_path: str = ".") -> None:
+    def __init__(self, headless: bool = True, debug: bool = False, title: str = None, source_account: str = None, save_state: bool = True, profile_path: str = ".", seed: int | None = None) -> None:
         """
         Setup the class, create the driver, and apply stealth settings.
         """
@@ -63,11 +64,7 @@ class FidelityAutomation:
         self.save_state: bool = save_state
         self.debug = debug
         self.profile_path: str = profile_path
-        self.stealth_config = StealthConfig(
-            navigator_languages=False,
-            navigator_user_agent=False,
-            navigator_vendor=False,
-        )
+        self.seed = seed
         self.getDriver()
         # Some class variables
         self.account_dict: dict = {}
@@ -84,8 +81,6 @@ class FidelityAutomation:
         -------
         None
         """
-        # Set the context wrapper
-        self.playwright = sync_playwright().start()
 
         # Create or load cookies if save_state is set
         if self.save_state:
@@ -106,10 +101,12 @@ class FidelityAutomation:
                     json.dump({}, f)
 
         # Launch the browser
-        self.browser = self.playwright.firefox.launch(
+        self.sf = InvisiblePlaywright(
             headless=self.headless,
-            args=["--disable-webgl", "--disable-software-rasterizer"],
+            seed=self.seed,
+            humanize=True,
         )
+        self.browser = self.sf.__enter__()
 
         self.context = self.browser.new_context(
             # If we want to save cookies and session data, set a path, else set to None
@@ -121,8 +118,6 @@ class FidelityAutomation:
             self.context.tracing.start(name="fidelity_trace", screenshots=True, snapshots=True)
 
         self.page = self.context.new_page()
-        # Apply stealth settings
-        stealth_sync(self.page, self.stealth_config)
 
     def get_list_of_accounts(self, set_flag: bool = True, get_withdrawal_bal: bool = False):
         """
@@ -534,16 +529,14 @@ class FidelityAutomation:
         Closes the playwright browser.
         Use when you are completely done with this class.
         """
-        # Save cookies
+        # Make sure page is closed before saving cookies
+        self.page.close()
         self.save_storage_state()
         # Save screenshots if debugging
         if self.debug:
             self.context.tracing.stop(path=f'./fidelity_trace{self.title if self.title is not None else ""}.zip')
-        # Close context before browser as directed by documentation
-        self.context.close()
-        self.browser.close()
-        # Stop the instance of playwright
-        self.playwright.stop()
+        # Drop the instance of Invisible playwright
+        self.sf.__exit__()
 
     def login(self, username: str, password: str, totp_secret: str = None, save_device: bool = False) -> tuple[bool, bool]:
         """
@@ -588,9 +581,9 @@ class FidelityAutomation:
             
             # Login page
             self.page.get_by_label("Username", exact=True).click()
-            self.page.get_by_label("Username", exact=True).fill(username)
+            self.page.get_by_label("Username", exact=True).type(username, delay=randint(30,50))
             self.page.get_by_label("Password", exact=True).click()
-            self.page.get_by_label("Password", exact=True).fill(password)
+            self.page.get_by_label("Password", exact=True).type(password, delay=randint(30,50))
             self.page.get_by_role("button", name="Log in").click()
 
             # Wait for loading spinner to go away
@@ -607,7 +600,7 @@ class FidelityAutomation:
             totp_secret = None if totp_secret == "NA" else totp_secret
 
             # If we hit the 2fA page after trying to login
-            if "signin" in self.page.url:
+            if "signin" in self.page.url or "retail" in self.page.url:
                 self.wait_for_loading_sign()
                 widget = self.page.locator("#dom-widget div").first
                 widget.wait_for(timeout=5000, state='visible')
@@ -615,6 +608,7 @@ class FidelityAutomation:
                 if (totp_secret is not None and
                     self.page.get_by_role("heading", name="Enter the code from your").is_visible()
                 ):
+                    print('Generating OTP from secret')
                     # Get authenticator code
                     code = pyotp.TOTP(totp_secret).now()
                     # Enter the code
@@ -624,9 +618,9 @@ class FidelityAutomation:
                     # Prevent future OTP requirements
                     if save_device:
                         # Check this box
-                        self.page.locator("label").filter(has_text="Don't ask me again on this").check()
-                        if (not self.page.locator("label").filter(has_text="Don't ask me again on this").is_checked()):
-                            raise Exception("Cannot check 'Don't ask me again on this device' box")
+                        self.page.locator("label").filter(has_text="Remember this device").check()
+                        if (not self.page.locator("label").filter(has_text="Remember this device").is_checked()):
+                            raise Exception("Cannot check 'Remember this device' box")
 
                     # Log in with code
                     self.page.get_by_role("button", name="Continue").click()
@@ -654,9 +648,9 @@ class FidelityAutomation:
                 # If the app push notification page is present
                 if self.page.get_by_role("link", name="Try another way").is_visible():
                     if save_device:
-                        self.page.locator("label").filter(has_text="Don't ask me again on this").check()
-                        if (not self.page.locator("label").filter(has_text="Don't ask me again on this").is_checked()):
-                            raise Exception("Cannot check 'Don't ask me again on this device' box")
+                        self.page.locator("label").filter(has_text="Remember this device").check()
+                        if (not self.page.locator("label").filter(has_text="Remember this device").is_checked()):
+                            raise Exception("Cannot check 'Remember this device' box")
 
                     # Click on alternate verification method to get OTP via text
                     self.page.get_by_role("link", name="Try another way").click()
@@ -703,14 +697,14 @@ class FidelityAutomation:
             if save_device:
                 # Prevent future OTP requirements
                 self.page.locator("label").filter(
-                    has_text="Don't ask me again on this"
+                    has_text="Remember this device"
                 ).check()
                 if (
                     not self.page.locator("label")
-                    .filter(has_text="Don't ask me again on this")
+                    .filter(has_text="Remember this device")
                     .is_checked()
                 ):
-                    raise Exception("Cannot check 'Don't ask me again on this device' box")
+                    raise Exception("Cannot check 'Remember this device' box")
             self.page.get_by_role("button", name="Submit").click()
 
             self.page.wait_for_url(
@@ -1195,10 +1189,12 @@ class FidelityAutomation:
             # Enter the transfer amount
             self.page.locator("#transfer-amount").fill(str(transfer_amount))
 
-            # Submit the transfer
-            self.page.get_by_role("button", name="Continue").click()
+            # Submit the transfer. These buttons are finicky custom elements, dispatch event directly.
+            self.page.get_by_role("button", name="Continue").focus()
+            self.page.get_by_role("button", name="Continue").dispatch_event('click')
             self.wait_for_loading_sign()
-            self.page.get_by_role("button", name="Submit").click()
+            self.page.get_by_role("button", name="Submit").focus()
+            self.page.get_by_role("button", name="Submit").dispatch_event('click')
             self.wait_for_loading_sign()
 
             try:
