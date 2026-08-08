@@ -1,0 +1,16 @@
+[project]
+name = "fidelity-api"
+version = "0.0.17"
+description = "An unofficial API for Fidelity"
+requires-python = ">=3.8"
+dependencies = [
+    "playwright",
+    "invisible-playwright",
+    "pyotp",
+    "nest_asyncio",
+]
+readme = "README.md"
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"

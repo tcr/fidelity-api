@@ -1,3 +1,4 @@
+from decimal import Decimal
 import os
 from random import randint
 import traceback
@@ -35,14 +36,14 @@ class FidelityAutomation:
     """
     A class to manage and control a playwright webdriver with Fidelity.
     If you have multiple login sets and want to use cookies, make sure "title" is unique each time you create this class,
-    otherwise the cookies will be overwritten each time. 
+    otherwise the cookies will be overwritten each time.
 
     Parameters
     ----------
     headless (bool)
         If False the browser will be headless.
     debug (bool)
-        If the driver should print debug info. 
+        If the driver should print debug info.
     title (str)
         The title of this session. Used for cookies file is present.
     source_account (str)
@@ -119,7 +120,7 @@ class FidelityAutomation:
 
         self.page = self.context.new_page()
 
-    def get_list_of_accounts(self, set_flag: bool = True, get_withdrawal_bal: bool = False):
+    def get_list_of_accounts(self, set_flag: bool = True, get_withdrawal_bal: bool = False, include_external: bool = False):
         """
         Uses the transfers page's dropdown to obtain the list of accounts.
         Separates the account number and nickname and places them into `self.account_dict`
@@ -160,6 +161,8 @@ class FidelityAutomation:
                 # has a '(' in front of it and a ')' at the end. Must have at least 6 digits after the
                 # Z or first digit.
                 account_number = re.search(r'(?<=\()(Z|\d)\d{6,}(?=\))', option.inner_text())
+                if not account_number and include_external:
+                    account_number = re.search(r'(?<=\()\*+\d{4,}(?=\))', option.inner_text())
                 nickname = re.search(r'^.+?(?=\()', option.inner_text())
                 with_bal = None
 
@@ -200,11 +203,13 @@ class FidelityAutomation:
                         "balance": 0.0,
                         "withdrawal_balance": with_bal if with_bal is not None else 0.0,
                         "nickname": nickname.group(0),
-                        "stocks": []
+                        "stocks": [],
+                        "external": account_number.group(0).startswith('*'),
+                        "full_name": option.inner_text()
                     }
             if not set_flag:
                 return local_dict
-            
+
             return self.account_dict
 
         except Exception as e:
@@ -219,7 +224,7 @@ class FidelityAutomation:
         -------
         all_stock_dict (dict)
             A dict of stocks that the account has.
-            The dict is keyed by stocks and only has the quantity. 
+            The dict is keyed by stocks and only has the quantity.
             `all_stock_dict[stock] = quantity (int)`
         """
         if account_number in self.account_dict:
@@ -269,7 +274,7 @@ class FidelityAutomation:
             # Go to positions page
             self.page.wait_for_load_state(state="load")
             self.page.goto("https://digital.fidelity.com/ftgw/digital/portfolio/positions")
-            
+
             # This double wait is necessary. If you remove it, I'll kill you
             self.wait_for_loading_sign()
             self.page.wait_for_timeout(1000)
@@ -352,8 +357,8 @@ class FidelityAutomation:
                 # If the quantity is missing set it to 1 (For SPAXX or any other cash position)
                 if len(quantity) == 0:
                     quantity = 1
-                
-                # Check for anything that isn't a number 
+
+                # Check for anything that isn't a number
                 try:
                     float(cur_val)
                 except ValueError:
@@ -395,7 +400,7 @@ class FidelityAutomation:
         Create or rewrite (if overwrite=True) an entry in the account_dict.
         The dictionary is keyed with account numbers such that:
         ```
-        account_dict["12345678"] = 
+        account_dict["12345678"] =
         {
             "balance": balance if balance is not None else 0.0,
             "withdrawal_balance": withdrawal_balance if withdrawal_balance is not None else 0.0,
@@ -449,7 +454,7 @@ class FidelityAutomation:
                 "stocks": stocks if stocks is not None else []
             }
             return True
-        
+
         return False
 
     def add_stock_to_account_dict(self, account_num: str, stock: dict, overwrite: bool = False):
@@ -578,7 +583,7 @@ class FidelityAutomation:
             self.page.wait_for_timeout(5000)
 
             self.page.goto(url="https://digital.fidelity.com/prgw/digital/signin/retail")
-            
+
             # Login page
             self.page.get_by_label("Username", exact=True).click()
             self.page.get_by_label("Username", exact=True).type(username, delay=randint(30,50))
@@ -726,7 +731,7 @@ class FidelityAutomation:
         The getAccountInfo function `MUST` be called before this, otherwise an empty dictionary will be returned.
         The keys of the outer dictionary are the tickers of the stocks owned.
         Ex: `unique_stocks['NVDA'] = {'quantity': 2.0, 'last_price': 120.23, 'value': 240.46}`
-        
+
         Returns
         -------
         unique_stocks (dict)
@@ -803,7 +808,7 @@ class FidelityAutomation:
 
             # Click on the drop down
             self.page.query_selector("#dest-acct-dropdown").click()
-            
+
             # Define a more specific locator that targets the button specifically
             # Based on your error log, the button ITSELF has role="option", so use this one:
             account_locator = self.page.locator("button[role='option']").filter(has_text=account.upper())
@@ -813,10 +818,10 @@ class FidelityAutomation:
                 print("Reloading...")
                 self.page.reload()
                 self.page.query_selector("#dest-acct-dropdown").click()
-                
+
             # Click the specific account button
             account_locator.click()
-            
+
             self.page.wait_for_timeout(3000)
 
             # Enter the symbol
@@ -870,7 +875,7 @@ class FidelityAutomation:
             # We locate the wrapper because it holds the state class (pvd-switch--on)
             extended_wrapper = self.page.locator(".eq-ticket__extendedhour-toggle")
             extended_btn = self.page.locator("#eq-ticket_extendedhour")
-            
+
             if extended_btn.is_visible():
                 # Check if it is already toggled on using the wrapper class
                 class_attr = extended_wrapper.first.get_attribute("class")
@@ -881,7 +886,7 @@ class FidelityAutomation:
                     extended_btn.click()
                     # Wait for the toggle animation and price update
                     self.page.wait_for_timeout(1000)
-                
+
                 extended = True
                 precision = 2
 
@@ -916,10 +921,10 @@ class FidelityAutomation:
                     # 2. Try to click the option (Buy/Sell)
                     # We reduce timeout to 3s so we can fail fast and retry opening the menu
                     target_option.click(timeout=3000)
-                    
+
                     # If we get here, it worked. Break the loop.
                     break
-                
+
                 except (PlaywrightTimeoutError, Exception) as e:
                     print(f"Attempt {attempt+1} failed to click '{action}': {e}")
                     print("Re-opening menu and retrying...")
@@ -1090,7 +1095,7 @@ class FidelityAutomation:
                     self.wait_for_loading_sign()
                 except:
                     pass
-                
+
                 # Open account
                 self.page.get_by_role("button", name="Open account").click()
                 self.wait_for_loading_sign(timeout=60000)   # Can take a while to open sometimes
@@ -1110,7 +1115,7 @@ class FidelityAutomation:
                     if new_dict_acc not in old_dict:
                         self.new_account_number = new_dict_acc
                         return True
-                
+
                 # No new account number was found, return false
                 return False
 
@@ -1120,7 +1125,7 @@ class FidelityAutomation:
             self.page.pause()
             return False
 
-    def transfer_acc_to_acc(self, source_account: str, destination_account: str, transfer_amount: float) -> bool:
+    def transfer_acc_to_acc(self, source_account: str, destination_account: str, transfer_amount: Decimal, check_available: bool = True) -> bool:
         """
         Transfers requested amount from source account to destination account.
 
@@ -1130,9 +1135,9 @@ class FidelityAutomation:
             The account number of the source account.
         destination_account (str)
             The account number of the destination account.
-        transfer_amount (float)
+        transfer_amount (Decimal)
             The amount to transfer.
-        
+
         Returns
         -------
         bool
@@ -1177,17 +1182,17 @@ class FidelityAutomation:
             self.wait_for_loading_sign()
 
             # Get the available balance
-            available_balance = self.page.locator("tr.pvd-table__row:nth-child(2) > td:nth-child(2)").inner_text()
-            available_balance = float(available_balance.replace("$", "").replace(",", ""))
+            if check_available:
+                available_balance = self.page.locator("tr.pvd-table__row:nth-child(2) > td:nth-child(2)").inner_text()
+                available_balance = Decimal(available_balance.replace("$", "").replace(",", ""))
 
-            # Check if there's enough balance
-            transfer_amount = round(transfer_amount, 2)
-            if transfer_amount > available_balance:
-                print(f"Insufficient funds. Available: ${available_balance}, Attempted transfer: ${transfer_amount}")
-                return False
+                # Check if there's enough balance
+                if transfer_amount > available_balance:
+                    print(f"Insufficient funds. Available: ${available_balance}, Attempted transfer: ${transfer_amount}")
+                    return False
 
             # Enter the transfer amount
-            self.page.locator("#transfer-amount").fill(str(transfer_amount))
+            self.page.locator("#transfer-amount").type(f"{transfer_amount:.2f}")
 
             # Submit the transfer. These buttons are finicky custom elements, dispatch event directly.
             self.page.get_by_role("button", name="Continue").focus()
@@ -1228,7 +1233,7 @@ class FidelityAutomation:
         ----------
         account (str)
             The account number to enable this feature for
-        
+
         Returns
         -------
         bool
@@ -1268,7 +1273,7 @@ class FidelityAutomation:
             # Dropdown version
             if self.page.get_by_label("Your eligible accounts").is_visible():
                 self.page.get_by_label("Your eligible accounts").select_option(account)
-            
+
             # Continue with enabling
             self.page.get_by_role("button", name="Continue").click()
             try:
@@ -1283,7 +1288,7 @@ class FidelityAutomation:
                 self.page.wait_for_load_state(state="load")
                 self.wait_for_loading_sign()
                 # First link is more common, second link sometimes happens when going through checkbox page
-                if ("https://digital.fidelity.com/ftgw/digital/easy/hrt/pst/termsandconditions" not in self.page.url and 
+                if ("https://digital.fidelity.com/ftgw/digital/easy/hrt/pst/termsandconditions" not in self.page.url and
                     "https://digital.fidelity.com/ftgw/digital/brokerage-host/psta/TermsAndCondtions" not in self.page.url
                 ):
                     return False
@@ -1313,7 +1318,7 @@ class FidelityAutomation:
         except Exception as e:
             print(f"Error: {e}")
             return False
-    
+
     def download_statements(self, date: str):
         """
         Downloads the account statement(s) for the given month.
@@ -1322,7 +1327,7 @@ class FidelityAutomation:
         ----------
         date (str)
             The month and year for the statement to download. Format of `YYYY/MM`  Ex: 2019/01
-        
+
         Returns
         -------
         saved_files (str)
@@ -1465,7 +1470,7 @@ class FidelityAutomation:
             The account number for the account to be nicknamed. Ex: `Z12345678`
         nickname (str)
             The nickname to use
-            
+
         Returns
         -------
         Success (bool)
